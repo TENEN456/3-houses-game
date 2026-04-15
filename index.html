@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+<meta charset="UTF-8">
+<title>בעיית שלש הבתים</title>
+
+<style>
+body {
+    direction: rtl;
+    text-align: center;
+    font-family: Arial;
+}
+
+canvas {
+    border: 2px solid black;
+    background: #fafafa;
+    touch-action: none;
+}
+
+button {
+    margin: 5px;
+    padding: 8px 16px;
+    font-size: 16px;
+}
+
+#infoBox {
+    display: none;
+    background: #fff3cd;
+    border: 1px solid #999;
+    padding: 10px;
+    margin: 10px auto;
+    width: 80%;
+}
+</style>
+</head>
+
+<body>
+
+<h1>בס"ד</h1>
+<h1>בעיית שלש הבתים</h1>
+
+<canvas id="canvas" width="700" height="450"></canvas>
+
+<div>מספר קווים: <span id="count">0</span></div>
+
+<button onclick="resetGame()">איפוס</button>
+<button onclick="toggleMath()">הסבר מתמטי</button>
+
+<div id="infoBox">
+💡 אי אפשר לחבר את כל הבתים לכל התשתיות בלי חיתוך קווים.<br>
+זה גרף לא מישורי (K3,3).
+</div>
+
+<div>קרדיט: יעקב טננבוים באמצעות CHAT GPT</div>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+let audioCtx = null;
+
+let nodes = [
+    {x: 200, y: 80, label: "בית 1", type: "house"},
+    {x: 350, y: 80, label: "בית 2", type: "house"},
+    {x: 500, y: 80, label: "בית 3", type: "house"},
+    {x: 200, y: 370, label: "מים", type: "util"},
+    {x: 350, y: 370, label: "חשמל", type: "util"},
+    {x: 500, y: 370, label: "גז", type: "util"}
+];
+
+let paths = [];
+let currentPath = null;
+let startNode = null;
+let failCount = 0;
+let mathMode = false;
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // קווים קיימים
+    paths.forEach(p => {
+        ctx.beginPath();
+        ctx.moveTo(p.points[0].x, p.points[0].y);
+        for (let pt of p.points) ctx.lineTo(pt.x, pt.y);
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+    });
+
+    // קו נוכחי
+    if (currentPath) {
+        ctx.beginPath();
+        ctx.moveTo(currentPath.points[0].x, currentPath.points[0].y);
+        for (let pt of currentPath.points) ctx.lineTo(pt.x, pt.y);
+        ctx.strokeStyle = "gray";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+
+    // הסבר ויזואלי
+    if (mathMode) {
+        ctx.strokeStyle = "rgba(255,0,0,0.2)";
+        ctx.beginPath();
+        ctx.moveTo(200,80); ctx.lineTo(500,370);
+        ctx.moveTo(350,80); ctx.lineTo(200,370);
+        ctx.moveTo(500,80); ctx.lineTo(350,370);
+        ctx.stroke();
+    }
+
+    // נקודות
+    nodes.forEach(n => {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 18, 0, Math.PI*2);
+        ctx.fillStyle = n.type==="house" ? "#4CAF50" : "#2196F3";
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "black";
+        ctx.fillText(n.label, n.x-25, n.y-25);
+    });
+}
+
+function getNode(x,y){
+    return nodes.find(n => Math.hypot(n.x-x,n.y-y)<22);
+}
+
+// בדיקת חיתוך בין שני קטעים
+function intersect(a,b,c,d){
+    function ccw(p1,p2,p3){
+        return (p3.y-p1.y)*(p2.x-p1.x) > (p2.y-p1.y)*(p3.x-p1.x);
+    }
+    return (ccw(a,c,d)!=ccw(b,c,d)) && (ccw(a,b,c)!=ccw(a,b,d));
+}
+
+// בדיקה מלאה של מסלול
+function pathIntersects(newPath){
+    for(let p of paths){
+        for(let i=0;i<p.points.length-1;i++){
+            for(let j=0;j<newPath.points.length-1;j++){
+                if(intersect(
+                    p.points[i], p.points[i+1],
+                    newPath.points[j], newPath.points[j+1]
+                )) return true;
+            }
+        }
+    }
+    return false;
+}
+
+function alreadyConnected(a,b){
+    return paths.some(p =>
+        (p.start===a && p.end===b) ||
+        (p.start===b && p.end===a)
+    );
+}
+
+function playFailSound(){
+    if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    let osc = audioCtx.createOscillator();
+    osc.type="square";
+    osc.frequency.value=200;
+    osc.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime+0.15);
+}
+
+function animateFail(path){
+    let alpha=1;
+    let i=setInterval(()=>{
+        alpha-=0.1;
+        draw();
+        ctx.beginPath();
+        ctx.moveTo(path.points[0].x,path.points[0].y);
+        for(let pt of path.points) ctx.lineTo(pt.x,pt.y);
+        ctx.strokeStyle="rgba(255,0,0,"+alpha+")";
+        ctx.lineWidth=4;
+        ctx.stroke();
+        if(alpha<=0) clearInterval(i);
+    },30);
+}
+
+function fail(msg){
+    playFailSound();
+    animateFail(currentPath);
+
+    if(paths.length>=8){
+        failCount++;
+        if(failCount>=3){
+            setTimeout(()=>{
+                alert("אי אפשר לפתור בלי חיתוכים — זו בעיה מתמטית (גרף לא מישורי).");
+            },200);
+            failCount=0;
+        }
+    }
+
+    setTimeout(()=>alert(msg),100);
+    resetTemp();
+}
+
+function startDraw(x,y){
+    let n=getNode(x,y);
+    if(!n) return;
+    startNode=n;
+    currentPath={points:[{x:n.x,y:n.y}], start:n};
+}
+
+function moveDraw(x,y){
+    if(!currentPath) return;
+    let snap=getNode(x,y);
+    currentPath.points.push(snap ? {x:snap.x,y:snap.y}:{x,y});
+    draw();
+}
+
+function endDraw(x,y){
+    if(!currentPath) return;
+
+    let end=getNode(x,y);
+
+    if(end && end!==startNode){
+
+        if(startNode.type===end.type)
+            return fail("צריך לחבר בית לתשתית");
+
+        if(alreadyConnected(startNode,end))
+            return fail("כבר חיברת אותם");
+
+        currentPath.points.push({x:end.x,y:end.y});
+        currentPath.end=end;
+        currentPath.color="black";
+
+        if(pathIntersects(currentPath))
+            return fail("אסור לחצות קווים");
+
+        paths.push(currentPath);
+        document.getElementById("count").innerText=paths.length;
+    }
+
+    resetTemp();
+}
+
+function resetTemp(){
+    currentPath=null;
+    startNode=null;
+    draw();
+}
+
+function resetGame(){
+    paths=[];
+    failCount=0;
+    document.getElementById("count").innerText=0;
+    draw();
+}
+
+function toggleMath(){
+    mathMode=!mathMode;
+    document.getElementById("infoBox").style.display = mathMode?"block":"none";
+    draw();
+}
+
+// mouse
+canvas.addEventListener("mousedown",e=>{
+    let r=canvas.getBoundingClientRect();
+    startDraw(e.clientX-r.left,e.clientY-r.top);
+});
+canvas.addEventListener("mousemove",e=>{
+    let r=canvas.getBoundingClientRect();
+    moveDraw(e.clientX-r.left,e.clientY-r.top);
+});
+canvas.addEventListener("mouseup",e=>{
+    let r=canvas.getBoundingClientRect();
+    endDraw(e.clientX-r.left,e.clientY-r.top);
+});
+
+// touch
+canvas.addEventListener("touchstart",e=>{
+    let t=e.touches[0];
+    let r=canvas.getBoundingClientRect();
+    startDraw(t.clientX-r.left,t.clientY-r.top);
+});
+canvas.addEventListener("touchmove",e=>{
+    e.preventDefault();
+    let t=e.touches[0];
+    let r=canvas.getBoundingClientRect();
+    moveDraw(t.clientX-r.left,t.clientY-r.top);
+});
+canvas.addEventListener("touchend",()=>{
+    let last=currentPath?.points.slice(-1)[0];
+    if(last) endDraw(last.x,last.y);
+});
+
+draw();
+</script>
+
+</body>
+</html>
